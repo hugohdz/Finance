@@ -645,12 +645,12 @@
     if (!a) return;
     closeModal();
     if (a.act === 'alert-pend') {
-      S.tarjeta = a.tarjeta; $('#f-tarjeta').value = a.tarjeta;
+      filtroTemporal(a.tarjeta);
       S.movFilter = { q: '', cat: '', resp: '', pendientes: true };
       go('movimientos');
       return;
     }
-    if (a.tarjeta && a.tarjeta !== '*' && a.tab === 'cuadre') { S.tarjeta = a.tarjeta; $('#f-tarjeta').value = a.tarjeta; }
+    if (a.tarjeta && a.tarjeta !== '*' && a.tab === 'cuadre') filtroTemporal(a.tarjeta);
     if (a.tipo === 'limite') { S.tarjeta = a.tarjeta; $('#f-tarjeta').value = a.tarjeta; }
     if (a.tipo === 'limite-resp') { S.respFocus = a.resp; S.tarjeta = '*'; $('#f-tarjeta').value = '*'; }
     go(a.tab);
@@ -708,11 +708,26 @@
       S.respFocus = key;
       go('responsables');
     } else if (kind === 'tarjeta') {
-      S.tarjeta = key;
-      $('#f-tarjeta').value = key;
+      filtroTemporal(key);
       S.movFilter = { q: '', cat: '', resp: '', pendientes: false };
       go('movimientos');
     }
+  }
+  /**
+   * Filtro de tarjeta puesto por la navegación (barra del resumen o alerta), no por el usuario:
+   * se recuerda el filtro anterior para restaurarlo al volver al resumen. Si no se restaurara,
+   * el resumen mostraría el límite de esa tarjeta (normalmente sin límite propio) en lugar del general.
+   */
+  function filtroTemporal(tarjeta) {
+    if (S.tarjetaPrev === undefined) S.tarjetaPrev = S.tarjeta;
+    S.tarjeta = tarjeta;
+    $('#f-tarjeta').value = tarjeta;
+  }
+  function restaurarFiltro() {
+    if (S.tarjetaPrev === undefined) return;
+    S.tarjeta = S.tarjetaPrev;
+    $('#f-tarjeta').value = S.tarjeta;
+    delete S.tarjetaPrev;
   }
   function backBtn() { return S.fromResumen ? '<button class="btn small" data-act="back">‹ Volver al resumen</button>' : ''; }
 
@@ -743,11 +758,18 @@
     const porResp = totalesPorResponsable(movs);
     if (sinAsignar) porResp['(Sin asignar)'] = sinAsignar;
     const porTarjeta = sumBy(movs, m => m.tarjeta, net);
+    // Desglose del gasto neto por tipo de tarjeta (las devoluciones restan en su tipo)
+    const netoDeb = r2(movs.filter(m => tarjetaTipo(m.tarjeta) === 'debito').reduce((s, m) => s + net(m), 0));
+    const netoCred = r2(total - netoDeb);
+    const desglose = `<div class="split">
+        <div><span>Crédito</span><b>${fmt(netoCred)}</b></div>
+        <div><span>Débito</span><b>${fmt(netoDeb)}</b></div>
+        <div><span>Movimientos</span><b>${movs.length}</b></div></div>`;
 
     el.innerHTML = `
       ${pageHead('Resumen del periodo', periodoTitulo(), movs.length + ' movimientos · clic en una barra para ver el detalle')}
       <div class="grid cols-5">
-        ${statCard('Gasto neto del periodo', fmt(total), movs.length + ' movimientos')}
+        ${statCard('Gasto neto del periodo', fmt(total), '', desglose)}
         ${limiteCard(total)}
         ${statCard('Devoluciones', fmt(devs), 'Cargos brutos ' + fmt(cargos))}
         ${statCard('Sin asignar', fmt(sinAsignar), sinAsignar ? `<span class="badge bad">✕ ${movs.filter(m => pendiente(m) !== 0).length} por asignar</span>` : '<span class="badge good">✓ Todo asignado</span>', '', sinAsignar ? 'bad' : '')}
@@ -1701,6 +1723,7 @@
     if (t.dataset.tab) {
       S.fromResumen = false;
       if (t.dataset.tab === 'responsables') S.respFocus = '';
+      if (t.dataset.tab === 'resumen') restaurarFiltro();
       go(t.dataset.tab);
       return;
     }
@@ -1708,7 +1731,7 @@
     if (act === 'close') closeModal();
     if (act === 'drill') drill(t.dataset.kind, t.dataset.key);
     if (act === 'alert-go' || act === 'alert-pend') goAlert((S.alerts || [])[Number(t.dataset.i)]);
-    if (act === 'back') { S.fromResumen = false; S.respFocus = ''; S.movFilter = { q: '', cat: '', resp: '', pendientes: false }; go('resumen'); }
+    if (act === 'back') { S.fromResumen = false; S.respFocus = ''; S.movFilter = { q: '', cat: '', resp: '', pendientes: false }; restaurarFiltro(); go('resumen'); }
     if (act === 'clear-filter') {
       const k = t.dataset.k;
       if (k === '*') S.movFilter = { q: '', cat: '', resp: '', pendientes: false };
@@ -1766,7 +1789,7 @@
     renderPeriodoFilter();
     loadPeriodo().catch(err => toast(err.message));
   });
-  $('#f-tarjeta').addEventListener('change', e => { S.tarjeta = e.target.value; render(); });
+  $('#f-tarjeta').addEventListener('change', e => { S.tarjeta = e.target.value; delete S.tarjetaPrev; render(); });
 
   // Arranque
   (async function init() {
